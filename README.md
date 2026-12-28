@@ -8,7 +8,7 @@ Implement `wassel::handle` in a C++23 translation unit:
 wassel::Response wassel::handle(Request request) {
     if (request.path != "/name")
         return {404, "text/plain", "Not found"};
-    auto rows = sql::query("SELECT name FROM article_item WHERE id = 1");
+    auto rows = sql::query("SELECT current_database()::text");
     if (!rows || rows->empty() || rows->front().empty() || !rows->front()[0])
         return {500, "text/plain", "Missing name"};
     return {200, "text/plain", *rows->front()[0]};
@@ -24,22 +24,28 @@ string views. Parameters only need to live for the duration of the call.
 
 ## Building
 
-Use the shared `wassel:guest/guest@0.1.0` world, including its
-`wassel:database/sql@0.1.0` dependency. The SDK keeps the ABI details in
-`src/guest.cpp`. Generate the C interface from the same WIT directory that
-the transport adapter uses.
+The [Rust SDK's `p3` directory](https://github.com/wasselteam/sdk-rust/tree/article/p3)
+provides the shared `wassel:guest/guest@0.1.0` world, the SQL interface, and
+the transport linker. Check out its `article` branch alongside `sdk-cpp`.
+Save the example above as `app.cpp` in `sdk-cpp` and run the commands below
+from there.
+
+The build uses Zig 0.17.1 for Clang and libc++, `wit-bindgen` 0.64.1 with
+the C generator, and `wasm-tools` 1.264.0. The linker also requires Bash,
+`flock`, Cargo, and Rust with the `wasm32-unknown-unknown` target installed.
 
 ```sh
-# From the SDK directory, with WIT, APP (source file) and LINK (link.sh) set.
+P3=../sdk-rust/p3
 mkdir -p build
-wit-bindgen c --world guest --out-dir build "$WIT"
+wit-bindgen c --world guest --out-dir build "$P3/guest-wit"
 zig cc -target wasm32-wasi -O3 -c build/guest.c -o build/guest.o
 zig c++ -target wasm32-wasi -std=c++23 -O3 -fno-exceptions -mexec-model=reactor \
-    -Iinclude -Ibuild src/guest.cpp "$APP" build/guest.o build/guest_component_type.o \
+    -Iinclude -Ibuild src/guest.cpp app.cpp build/guest.o build/guest_component_type.o \
     -Wl,--strip-all,-z,stack-size=131072 -o build/core.wasm
 wasm-tools component new build/core.wasm \
     --adapt wasi_snapshot_preview1=no-fds.wat -o build/guest.wasm
-"$LINK" build/guest.wasm build/plugin.wasm
+"$P3/link.sh" build/guest.wasm build/plugin.wasm
+wasm-tools component wit build/plugin.wasm
 ```
 
 The intermediate component imports only SQL and exports
